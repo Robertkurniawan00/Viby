@@ -1,6 +1,6 @@
-# Viby — Pure-Audio AMOLED Music Player for Android (v2.2.2)
+# Viby (v2.2.2)
 
-Viby is a Spotify-inspired Android music player powered by YouTube Music's InnerTube API with **strict Official Audio & Official Instrumental enforcement** (`MUSIC_VIDEO_TYPE_ATV` only), **real-time mathematical DSP & acoustics processing**, **weekly Made For You mixes (Release Radar, Discover Weekly, Daily Mixes, Genre Mix)** with **Spotify-style procedural cover art**, **local HQ audio import (FLAC/WAV/M4A/OPUS/MP3)**, **custom playlist cover art & profile photo**, **adaptive phone/tablet/desktop UI**, **custom fox mascot logo & physics-driven splash screen**, **hardened background playback**, and a **True Pitch-Black AMOLED** (`#000000`) interface.
+Android music player built with Kotlin, Jetpack Compose, and Media3 for YouTube Music audio streaming (`MUSIC_VIDEO_TYPE_ATV` only) and local HQ audio playback, with a pitch-black AMOLED (`#000000`) interface.
 
 ## Key Features
 - **Custom Brand Logo & Physics Splash Screen**:
