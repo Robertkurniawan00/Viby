@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Viby</string>
+    <string name="playback_channel_name">Audio Playback</string>
+</resources>

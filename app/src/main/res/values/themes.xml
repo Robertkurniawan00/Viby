@@ -1,0 +1,6 @@
+<resources>
+    <style name="Theme.VibyMusic" parent="android:Theme.Material.NoActionBar">
+        <item name="android:windowBackground">@drawable/splash_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+    </style>
+</resources>
