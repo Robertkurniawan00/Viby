@@ -21,7 +21,8 @@ data class AudioStreamInfo(
     val expiresAtMs: Long,
     val userAgent: String = "",
     val clientName: String = "",
-    val contentLengthBytes: Long = -1L
+    val contentLengthBytes: Long = -1L,
+    val webOrigin: String = ""
 )
 
 data class LocalPlaylist(

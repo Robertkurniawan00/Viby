@@ -127,9 +127,14 @@ class MusicPlaybackService : MediaSessionService() {
             val scheme = dataSpec.uri.scheme
             if (scheme.equals("https", ignoreCase = true) || scheme.equals("http", ignoreCase = true)) {
                 val ua = app.resolveStreamUserAgent(dataSpec.uri.toString())
+                val origin = app.resolveStreamOrigin(dataSpec.uri.toString())
                 val host = dataSpec.uri.host.orEmpty()
                 val headers = buildMap {
                     put("User-Agent", ua)
+                    if (origin.isNotBlank()) {
+                        put("Origin", origin)
+                        put("Referer", "$origin/")
+                    }
                     // googlevideo heavily throttles pure GET (~16-25 KB/s) but serves Range: bytes=0- at full speed (1+ MB/s)
                     if (host.endsWith("googlevideo.com", ignoreCase = true) &&
                         dataSpec.position == 0L &&

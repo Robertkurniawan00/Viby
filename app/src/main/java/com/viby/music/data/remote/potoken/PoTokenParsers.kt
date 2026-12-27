@@ -14,7 +14,8 @@ import java.util.Base64
 data class WebPageAttestationContext(
     val eventId: String,
     val visitorData: String?,
-    val challengeJson: String
+    val challengeJson: String,
+    val signatureTimestamp: Int? = null
 )
 
 data class IntegrityTokenData(
@@ -33,6 +34,7 @@ object PoTokenParsers {
     private val VISITOR_DATA_REGEX = Regex("""(?:"|\\x22)VISITOR_DATA(?:"|\\x22)\s*:\s*(?:"|\\x22)([^"\\]+)(?:"|\\x22)""")
     private val BG_CHALLENGE_ESCAPED_REGEX = Regex("""\\x22bgChallenge\\x22\s*:\s*\\x7b""")
     private val BG_CHALLENGE_RAW_REGEX = Regex(""""bgChallenge"\s*:\s*\{""")
+    private val STS_REGEX = Regex("""(?:"|\\x22)(?:STS|signatureTimestamp)(?:"|\\x22)\s*:\s*(\d{4,6})""")
 
     private val ALLOWED_INTERPRETER_HOSTS = setOf("www.google.com", "google.com")
 
@@ -47,12 +49,18 @@ object PoTokenParsers {
         val challengeJson = extractBgChallengeJson(html)
             ?: error("bgChallenge not found in YouTube watch page")
 
+        val signatureTimestamp = parseSignatureTimestamp(html)
+
         return WebPageAttestationContext(
             eventId = eventId,
             visitorData = visitorData,
-            challengeJson = challengeJson
+            challengeJson = challengeJson,
+            signatureTimestamp = signatureTimestamp
         )
     }
+
+    internal fun parseSignatureTimestamp(html: String): Int? =
+        STS_REGEX.find(html)?.groupValues?.getOrNull(1)?.toIntOrNull()
 
     internal fun extractBgChallengeJson(html: String): String? {
         BG_CHALLENGE_ESCAPED_REGEX.find(html)?.let { match ->

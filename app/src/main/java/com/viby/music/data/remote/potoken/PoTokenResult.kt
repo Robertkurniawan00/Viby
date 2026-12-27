@@ -5,7 +5,9 @@ data class PoTokenResult(
     val playerRequestPoToken: String,
     val streamingDataPoToken: String? = null,
     val createdAtMillis: Long = System.currentTimeMillis(),
-    val expiresAtMillis: Long = createdAtMillis + DEFAULT_TTL_MILLIS
+    val expiresAtMillis: Long = createdAtMillis + DEFAULT_TTL_MILLIS,
+    val userAgent: String = "",
+    val signatureTimestamp: Int? = null
 ) {
     // Token biasanya aman dipakai 6–12 jam sebelum perlu di-refresh
     fun isExpired(ttlMillis: Long = DEFAULT_TTL_MILLIS): Boolean {

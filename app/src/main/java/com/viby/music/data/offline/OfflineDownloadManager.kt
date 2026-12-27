@@ -137,6 +137,10 @@ class OfflineDownloadManager(
                         if (stream.userAgent.isNotBlank()) {
                             header("User-Agent", stream.userAgent)
                         }
+                        if (stream.webOrigin.isNotBlank()) {
+                            header("Origin", stream.webOrigin)
+                            header("Referer", "${stream.webOrigin}/")
+                        }
                         // Force ranged GET so googlevideo serves at full speed instead of ~16 KB/s pure-GET throttle
                         header("Range", "bytes=0-")
                     }.execute { response ->

@@ -432,6 +432,41 @@ class YouTubeMusicParserTest {
         assertEquals(1_000_000L + 3_600_000L - 120_000L, parsed!!.expiresAtMs)
     }
 
+    @Test
+    fun originForBaseUrl_andParseAudioStreamInfo_preserveMatchingWebOrigin() {
+        assertEquals(
+            "https://music.youtube.com",
+            client.originForBaseUrl("https://music.youtube.com/youtubei/v1")
+        )
+        assertEquals(
+            "https://www.youtube.com",
+            client.originForBaseUrl("https://www.youtube.com/youtubei/v1")
+        )
+        val raw = """
+            {
+              "playabilityStatus": {"status": "OK"},
+              "streamingData": {
+                "expiresInSeconds": "3600",
+                "adaptiveFormats": [
+                  {
+                    "itag": 251,
+                    "mimeType": "audio/webm; codecs=\"opus\"",
+                    "bitrate": 140000,
+                    "url": "https://rr1---sn.googlevideo.com/videoplayback?itag=251"
+                  }
+                ]
+              }
+            }
+        """.trimIndent()
+        val parsed = client.parseAudioStreamInfo(
+            rawJson = raw,
+            clientName = "WEB_REMIX",
+            webOrigin = "https://music.youtube.com"
+        )
+        assertNotNull(parsed)
+        assertEquals("https://music.youtube.com", parsed!!.webOrigin)
+    }
+
     private fun responsiveItemJson(
         videoId: String,
         videoType: String,

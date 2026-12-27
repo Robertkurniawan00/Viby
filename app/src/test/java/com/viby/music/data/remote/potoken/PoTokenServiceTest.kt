@@ -169,6 +169,64 @@ class PoTokenServiceTest {
         assertTrue(merged.contains("\"globalName\":\"trayride\""))
     }
 
+    @Test
+    fun poTokenParsers_parsesSignatureTimestampWhenPresent() {
+        val withSts = """
+            <script>
+            var cfg = {"EVENT_ID":"QNMwa9DmFvbG4vEPm9njqQQ","VISITOR_DATA":"Cgt2aXNpdG9yMTIz","STS":20123};
+            var payload = '{"bgChallenge":{"interpreterUrl":{"privateDoNotAccessOrElseTrustedResourceUrlWrappedValue":"//www.google.com/js/th/abc123.js"},"program":"p","globalName":"g"}}';
+            </script>
+        """.trimIndent()
+        val withNamedField = """{"signatureTimestamp": 20456}"""
+
+        assertEquals(20123, PoTokenParsers.parseWebPageAttestationContext(withSts).signatureTimestamp)
+        assertEquals(20456, PoTokenParsers.parseSignatureTimestamp(withNamedField))
+        assertNull(PoTokenParsers.parseSignatureTimestamp("""{"noSts": true}"""))
+    }
+
+    @Test
+    fun getPoToken_preservesWebViewUserAgentAndSignatureTimestamp() = runTest {
+        var calls = 0
+        val minter = object : PoTokenMinter {
+            override suspend fun mint(identifier: String): String = "pot_$identifier"
+            override suspend fun mintPair(visitorData: String, videoId: String?): MintedPoTokenPair {
+                calls += 1
+                return if (calls == 1) {
+                    MintedPoTokenPair(
+                        visitorData = "vd_effective",
+                        playerRequestPoToken = "player_pot",
+                        streamingDataPoToken = "stream_pot_1",
+                        expiresAtMillis = System.currentTimeMillis() + 60_000L,
+                        userAgent = "Mozilla/5.0 Android WebView",
+                        signatureTimestamp = 20123
+                    )
+                } else {
+                    MintedPoTokenPair(
+                        visitorData = visitorData,
+                        playerRequestPoToken = "player_pot",
+                        streamingDataPoToken = "stream_pot_2",
+                        expiresAtMillis = System.currentTimeMillis() + 60_000L
+                    )
+                }
+            }
+        }
+        val service = PoTokenService(
+            minter = minter,
+            visitorDataProvider = { "vd_initial" }
+        )
+
+        val first = service.getPoToken(videoId = "vid1")
+        assertEquals("vd_effective", first.visitorData)
+        assertEquals("Mozilla/5.0 Android WebView", first.userAgent)
+        assertEquals(20123, first.signatureTimestamp)
+        assertEquals("stream_pot_1", first.streamingDataPoToken)
+
+        val second = service.getPoToken(videoId = "vid2")
+        assertEquals("Mozilla/5.0 Android WebView", second.userAgent)
+        assertEquals(20123, second.signatureTimestamp)
+        assertEquals("stream_pot_2", second.streamingDataPoToken)
+    }
+
     @Test(expected = IllegalArgumentException::class)
     fun poTokenParsers_rejectsUntrustedInterpreterHost() {
         PoTokenParsers.requireTrustedInterpreterUrl("https://evil.example.com/js/th/abc.js")

@@ -357,6 +357,7 @@ class YouTubeMusicClient(
 
         suspend fun tryClient(profileName: String, poToken: PoTokenResult?): AudioStreamInfo? {
             val profile = ClientProfile.entries.firstOrNull { it.clientName == profileName } ?: return null
+            var lastFailureKind: ClientFailureKind? = null
             for (baseUrl in profile.playerBaseUrls) {
                 try {
                     val result = resolveAudioStreamWithClient(
@@ -368,7 +369,7 @@ class YouTubeMusicClient(
                     )
                     val stream = result.stream
                     if (stream != null) {
-                        when (val probe = probeStreamUrl(stream.url, stream.userAgent, stream.contentLengthBytes)) {
+                        when (val probe = probeStreamUrl(stream.url, stream.userAgent, stream.contentLengthBytes, stream.webOrigin)) {
                             is ProbeResult.Ok -> {
                                 healthTracker.recordSuccess(profile.clientName)
                                 lastStreamDiagnostic = null
@@ -376,32 +377,35 @@ class YouTubeMusicClient(
                             }
                             is ProbeResult.Rejected -> {
                                 val kind = if (probe.statusCode == 403 || probe.statusCode == 401) {
+                                    if (profile == ClientProfile.VISIONOS) {
+                                        visionOsVisitorData = null
+                                    }
                                     ClientFailureKind.MEDIA_FORBIDDEN
                                 } else {
                                     ClientFailureKind.MEDIA_FAILURE
                                 }
-                                if (poToken == null) {
-                                    healthTracker.recordFailure(videoId, profile.clientName, kind)
+                                if (lastFailureKind != ClientFailureKind.MEDIA_FORBIDDEN) {
+                                    lastFailureKind = kind
                                 }
                                 val stageLabel = if (probe.pastInitialRange) " @1.5MB" else ""
                                 reasons.add("${profile.clientName}${if (poToken != null) "+PO" else ""}: HTTP ${probe.statusCode}$stageLabel")
+                                continue
                             }
                             is ProbeResult.Inconclusive -> {
                                 if (inconclusiveFallback == null) {
                                     inconclusiveFallback = stream
                                 }
+                                break
                             }
                         }
-                        break
                     }
-                    if (result.failureKind != null && poToken == null) {
-                        healthTracker.recordFailure(videoId, profile.clientName, result.failureKind)
+                    if (result.failureKind != null && lastFailureKind != ClientFailureKind.MEDIA_FORBIDDEN) {
+                        lastFailureKind = result.failureKind
                     }
                     if (!result.failureReason.isNullOrBlank()) {
                         reasons.add("${profile.clientName}${if (poToken != null) "+PO" else ""}: ${result.failureReason}")
                     }
-                    if (result.failureKind == ClientFailureKind.PLAYABILITY ||
-                        result.failureKind == ClientFailureKind.TOKEN ||
+                    if (result.failureKind == ClientFailureKind.TOKEN ||
                         result.failureKind == ClientFailureKind.NO_DIRECT_URL
                     ) {
                         break
@@ -409,11 +413,14 @@ class YouTubeMusicClient(
                 } catch (ce: CancellationException) {
                     throw ce
                 } catch (e: Exception) {
-                    if (poToken == null) {
-                        healthTracker.recordFailure(videoId, profile.clientName, ClientFailureKind.PLAYER_REQUEST)
+                    if (lastFailureKind != ClientFailureKind.MEDIA_FORBIDDEN) {
+                        lastFailureKind = ClientFailureKind.PLAYER_REQUEST
                     }
-                    reasons.add("${profile.clientName}: ${e.javaClass.simpleName}(${e.message?.take(60) ?: "err"})")
+                    reasons.add("${profile.clientName}${if (poToken != null) "+PO" else ""}: ${e.javaClass.simpleName}(${e.message?.take(60) ?: "err"})")
                 }
+            }
+            if (lastFailureKind != null && poToken == null) {
+                healthTracker.recordFailure(videoId, profile.clientName, lastFailureKind)
             }
             return null
         }
@@ -427,12 +434,13 @@ class YouTubeMusicClient(
         }
 
         // Phase 2: Automatic zero-login BotGuard PO Token escalation
+        // Try WEB_REMIX first because BotGuard mints a Web attestation token
         val poToken = poTokenService?.getPoTokenOrNull(videoId)
         if (poToken != null) {
             val attestedOrder = listOf(
+                ClientProfile.WEB_REMIX.clientName,
                 ClientProfile.ANDROID.clientName,
-                ClientProfile.IOS.clientName,
-                ClientProfile.WEB_REMIX.clientName
+                ClientProfile.IOS.clientName
             )
             var attestedSucceeded = false
             for (name in attestedOrder) {
@@ -494,14 +502,15 @@ class YouTubeMusicClient(
     private suspend fun probeStreamUrl(
         url: String,
         userAgent: String,
-        contentLengthBytes: Long = -1L
+        contentLengthBytes: Long = -1L,
+        webOrigin: String = ""
     ): ProbeResult {
         val firstEnd = if (contentLengthBytes in 1L..PROBE_INITIAL_END_BYTE) {
             contentLengthBytes - 1L
         } else {
             PROBE_INITIAL_END_BYTE
         }
-        val first = probeRange(url, userAgent, start = 0L, endInclusive = firstEnd, pastInitialRange = false)
+        val first = probeRange(url, userAgent, start = 0L, endInclusive = firstEnd, pastInitialRange = false, webOrigin = webOrigin)
         if (first !is ProbeResult.Ok) return first
 
         // YouTube often serves the first ~1.0–1.4 MB (206) and rejects subsequent reads with HTTP 403
@@ -509,7 +518,7 @@ class YouTubeMusicClient(
         if (contentLengthBytes > PROBE_GATE_CHECK_THRESHOLD_BYTES) {
             val midStart = PROBE_GATE_START_BYTE.coerceAtMost(contentLengthBytes - 1L)
             val midEnd = (midStart + PROBE_GATE_WINDOW_BYTES).coerceAtMost(contentLengthBytes - 1L)
-            return probeRange(url, userAgent, start = midStart, endInclusive = midEnd, pastInitialRange = true)
+            return probeRange(url, userAgent, start = midStart, endInclusive = midEnd, pastInitialRange = true, webOrigin = webOrigin)
         }
         return ProbeResult.Ok
     }
@@ -519,13 +528,18 @@ class YouTubeMusicClient(
         userAgent: String,
         start: Long,
         endInclusive: Long,
-        pastInitialRange: Boolean
+        pastInitialRange: Boolean,
+        webOrigin: String = ""
     ): ProbeResult {
         return try {
             withTimeoutOrNull(STREAM_PROBE_TIMEOUT_MS) {
                 client.prepareGet(url) {
                     if (userAgent.isNotBlank()) {
                         header("User-Agent", userAgent)
+                    }
+                    if (webOrigin.isNotBlank()) {
+                        header("Origin", webOrigin)
+                        header("Referer", "$webOrigin/")
                     }
                     header("Range", "bytes=$start-$endInclusive")
                 }.execute { response ->
@@ -598,13 +612,19 @@ class YouTubeMusicClient(
         if (profile.requiresPoToken && poTokenResult == null) {
             return ClientAttemptResult(null, ClientFailureKind.TOKEN, "PO Token unavailable")
         }
-        val effectiveUserAgent = userAgentFor(profile)
+        val effectiveUserAgent = if (profile == ClientProfile.WEB_REMIX && !poTokenResult?.userAgent.isNullOrBlank()) {
+            poTokenResult!!.userAgent
+        } else {
+            userAgentFor(profile)
+        }
+        val effectiveWebOrigin = if (profile.sendWebOrigin) originForBaseUrl(baseUrl) else ""
         // VISIONOS 1.04 requires its own visitorData (matches NewPipeExtractor v0.27.2), never WEB_REMIX's.
         val effectiveVisitor = when {
             poTokenResult != null -> poTokenResult.visitorData.takeIf { it.isNotBlank() }
             profile == ClientProfile.VISIONOS -> ensureVisionOsVisitorData()
             else -> null
         }
+        val signatureTimestamp = if (profile == ClientProfile.WEB_REMIX) poTokenResult?.signatureTimestamp else null
         val payload = buildJsonObject {
             putJsonObject("context") {
                 putJsonObject("client") {
@@ -625,6 +645,13 @@ class YouTubeMusicClient(
             }
             put("contentCheckOk", true)
             put("racyCheckOk", true)
+            if (signatureTimestamp != null) {
+                putJsonObject("playbackContext") {
+                    putJsonObject("contentPlaybackContext") {
+                        put("signatureTimestamp", signatureTimestamp)
+                    }
+                }
+            }
             if (poTokenResult != null) {
                 putJsonObject("serviceIntegrityDimensions") {
                     put("poToken", poTokenResult.playerRequestPoToken)
@@ -646,7 +673,8 @@ class YouTubeMusicClient(
             rawJson = responseText,
             preferredQuality = preferredQuality,
             userAgent = effectiveUserAgent,
-            clientName = profile.clientName
+            clientName = profile.clientName,
+            webOrigin = effectiveWebOrigin
         )?.let { parsed ->
             val streamPot = poTokenResult?.streamingDataPoToken?.takeIf { it.isNotBlank() }
             if (streamPot != null) {
@@ -679,6 +707,13 @@ class YouTubeMusicClient(
         return "$url${separator}pot=$encoded"
     }
 
+    internal fun originForBaseUrl(baseUrl: String): String =
+        if (baseUrl.contains("music.youtube.com", ignoreCase = true)) {
+            "https://music.youtube.com"
+        } else {
+            "https://www.youtube.com"
+        }
+
     private suspend fun postInnerTube(
         endpoint: String,
         payload: JsonObject,
@@ -704,8 +739,9 @@ class YouTubeMusicClient(
                 header("X-Goog-Visitor-Id", vd)
             }
             if (clientProfile.sendWebOrigin) {
-                header("Origin", "https://music.youtube.com")
-                header("Referer", "https://music.youtube.com/")
+                val origin = originForBaseUrl(baseUrl)
+                header("Origin", origin)
+                header("Referer", "$origin/")
             }
             setBody(payload.toString())
         }
@@ -927,7 +963,8 @@ class YouTubeMusicClient(
         nowMs: Long = System.currentTimeMillis(),
         preferredQuality: AudioQuality = AudioQuality.BEST,
         userAgent: String = DEFAULT_PLAYER_USER_AGENT,
-        clientName: String = ""
+        clientName: String = "",
+        webOrigin: String = ""
     ): AudioStreamInfo? {
         val root = parseJsonObjectOrNull(rawJson) ?: return null
         val playabilityStatus = root["playabilityStatus"].asObjOrNull()
@@ -1005,7 +1042,8 @@ class YouTubeMusicClient(
             expiresAtMs = nowMs + ((expiresInSeconds * 1000L) - 120_000L).coerceAtLeast(60_000L),
             userAgent = userAgent,
             clientName = clientName,
-            contentLengthBytes = contentLengthBytes
+            contentLengthBytes = contentLengthBytes,
+            webOrigin = webOrigin
         )
     }
 
@@ -1211,7 +1249,8 @@ class YouTubeMusicClient(
             clientVersion = WEB_REMIX_VERSION,
             userAgent = WEB_USER_AGENT,
             sendWebOrigin = true,
-            requiresPoToken = true
+            requiresPoToken = true,
+            playerBaseUrls = listOf(BASE_URL, YOUTUBE_BASE_URL)
         ),
         ANDROID_VR(
             clientName = "ANDROID_VR",

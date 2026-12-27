@@ -45,7 +45,8 @@ data class ResolvedPlaybackSource(
     val isOffline: Boolean,
     val mimeType: String,
     val userAgent: String = "",
-    val clientName: String = ""
+    val clientName: String = "",
+    val webOrigin: String = ""
 )
 
 data class BackupImportSummary(
@@ -369,7 +370,8 @@ class MusicRepository(
             isOffline = false,
             mimeType = stream.mimeType,
             userAgent = stream.userAgent,
-            clientName = stream.clientName
+            clientName = stream.clientName,
+            webOrigin = stream.webOrigin
         )
     }
 

@@ -166,6 +166,7 @@ class PlayerController(
     private fun attachListener(controller: MediaController) {
         controller.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
+                if (isPlaying && !hasLoadedMediaItem) return
                 _state.update { it.copy(isPlaying = isPlaying) }
                 if (isPlaying) {
                     startProgressPolling()
@@ -287,6 +288,8 @@ class PlayerController(
         recordedPlayTrackKey = null
         reportedSuccessTrackKey = null
         currentStreamClientName = null
+        stopProgressPolling()
+        mediaController?.pause()
         restoreVolume()
 
         _state.update {
@@ -294,6 +297,7 @@ class PlayerController(
                 currentTrack = track,
                 queue = queue,
                 currentIndex = index,
+                isPlaying = false,
                 isBuffering = true,
                 positionMs = startPositionMs.coerceAtLeast(0L),
                 durationMs = track.durationMs,
@@ -376,6 +380,8 @@ class PlayerController(
                     return@launch
                 }
                 consecutiveAutoSkips = 0
+                stopProgressPolling()
+                mediaController?.pause()
                 val msg = if (settings.offlineModeOnly) {
                     "Offline Mode is on — download this track first."
                 } else {
@@ -421,9 +427,9 @@ class PlayerController(
                 .setMediaMetadata(metadataBuilder.build())
                 .build()
 
-            if (source.userAgent.isNotBlank()) {
+            if (source.userAgent.isNotBlank() || source.webOrigin.isNotBlank()) {
                 (context.applicationContext as? com.viby.music.VibyApplication)
-                    ?.registerStreamUserAgent(source.uriString, source.userAgent)
+                    ?.registerStreamHeaders(source.uriString, source.userAgent, source.webOrigin)
             }
             currentStreamClientName = source.clientName.takeIf { it.isNotBlank() }
 
@@ -435,10 +441,10 @@ class PlayerController(
             }
 
             controller.volume = 1.0f
+            hasLoadedMediaItem = true
             controller.setMediaItem(mediaItem, seekPositionMs)
             controller.prepare()
             controller.play()
-            hasLoadedMediaItem = true
             _state.update {
                 it.copy(
                     codecLabel = source.codecLabel,

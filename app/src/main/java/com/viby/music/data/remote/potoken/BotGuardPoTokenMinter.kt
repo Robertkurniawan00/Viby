@@ -43,7 +43,9 @@ data class MintedPoTokenPair(
     val visitorData: String,
     val playerRequestPoToken: String,
     val streamingDataPoToken: String,
-    val expiresAtMillis: Long
+    val expiresAtMillis: Long,
+    val userAgent: String = "",
+    val signatureTimestamp: Int? = null
 )
 
 fun interface PoTokenMinter {
@@ -115,7 +117,9 @@ class BotGuardPoTokenMinter(
                 visitorData = effectiveVisitor,
                 playerRequestPoToken = playerToken,
                 streamingDataPoToken = streamToken,
-                expiresAtMillis = session.expiresAtMs
+                expiresAtMillis = session.expiresAtMs,
+                userAgent = session.userAgent,
+                signatureTimestamp = session.signatureTimestamp
             )
         }
 
@@ -132,7 +136,9 @@ class BotGuardPoTokenMinter(
         challengeVideoId: String
     ): BotGuardSession {
         val existing = activeSession
-        if (existing != null && !existing.isDead && !existing.isExpired && sessionVisitorData == visitorData) {
+        if (existing != null && !existing.isDead && !existing.isExpired &&
+            (sessionVisitorData == visitorData || existing.matchesVisitorData(visitorData))
+        ) {
             return existing
         }
         val html = poTokenHtml ?: error("PO Token minter unavailable: assets/$ASSET_NAME not bundled")
@@ -150,7 +156,7 @@ class BotGuardPoTokenMinter(
                 challengeVideoId = challengeVideoId
             )
             activeSession = created
-            sessionVisitorData = visitorData
+            sessionVisitorData = created.effectiveVisitorData
             created
         } catch (ce: CancellationException) {
             close()
@@ -177,11 +183,18 @@ class BotGuardPoTokenMinter(
         private val exceptionHandler = CoroutineExceptionHandler { _, error -> failInitialization(error) }
 
         // Keep WebView's real User-Agent so BotGuard engine fingerprint matches WAA requests
-        private val userAgent: String = webView.settings.userAgentString
+        val userAgent: String = webView.settings.userAgentString
 
         @Volatile
         var effectiveVisitorData: String = requestedVisitorData
             private set
+
+        @Volatile
+        var signatureTimestamp: Int? = null
+            private set
+
+        fun matchesVisitorData(candidate: String): Boolean =
+            candidate.isNotBlank() && (candidate == requestedVisitorData || candidate == effectiveVisitorData)
 
         @Volatile
         var expiresAtMs: Long = System.currentTimeMillis() + PoTokenResult.DEFAULT_TTL_MILLIS
@@ -256,6 +269,7 @@ class BotGuardPoTokenMinter(
                 if (!attestation.visitorData.isNullOrBlank()) {
                     effectiveVisitorData = attestation.visitorData
                 }
+                signatureTimestamp = attestation.signatureTimestamp
                 val interpreterUrl = PoTokenParsers.parseAttestationInterpreterUrl(attestation.challengeJson)
 
                 val interpreterJs = withContext(Dispatchers.IO) {

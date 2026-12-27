@@ -47,7 +47,9 @@ class PoTokenService(
                     playerRequestPoToken = pair.playerRequestPoToken,
                     streamingDataPoToken = pair.playerRequestPoToken,
                     createdAtMillis = now,
-                    expiresAtMillis = pair.expiresAtMillis
+                    expiresAtMillis = pair.expiresAtMillis,
+                    userAgent = pair.userAgent,
+                    signatureTimestamp = pair.signatureTimestamp
                 )
                 cachedSessionToken = freshSession
                 failureCooldownUntilMs = 0L
@@ -66,7 +68,11 @@ class PoTokenService(
             // Content-bound PO Token untuk stream GVS tanpa mengotori cachedSessionToken
             val pair = minter.mintPair(visitorData = session.visitorData, videoId = videoId)
             lastError = null
-            session.copy(streamingDataPoToken = pair.streamingDataPoToken)
+            session.copy(
+                streamingDataPoToken = pair.streamingDataPoToken,
+                userAgent = pair.userAgent.ifBlank { session.userAgent },
+                signatureTimestamp = pair.signatureTimestamp ?: session.signatureTimestamp
+            )
         }
     }
 

@@ -29,6 +29,9 @@ class VibyApplication : Application() {
     @Volatile
     private var lastStreamUserAgent: String = YouTubeMusicClient.DEFAULT_PLAYER_USER_AGENT
 
+    @Volatile
+    private var lastStreamOrigin: String = ""
+
     private val streamUserAgents: MutableMap<String, String> = Collections.synchronizedMap(
         object : LinkedHashMap<String, String>(32, 0.75f, true) {
             override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
@@ -37,12 +40,33 @@ class VibyApplication : Application() {
         }
     )
 
-    fun registerStreamUserAgent(uri: String, userAgent: String) {
-        if (userAgent.isBlank()) return
-        lastStreamUserAgent = userAgent
-        if (uri.isNotBlank()) {
-            streamUserAgents[uri] = userAgent
+    private val streamOrigins: MutableMap<String, String> = Collections.synchronizedMap(
+        object : LinkedHashMap<String, String>(32, 0.75f, true) {
+            override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean {
+                return size > MAX_CACHED_USER_AGENTS
+            }
         }
+    )
+
+    fun registerStreamHeaders(uri: String, userAgent: String, webOrigin: String = "") {
+        if (userAgent.isNotBlank()) {
+            lastStreamUserAgent = userAgent
+            if (uri.isNotBlank()) {
+                streamUserAgents[uri] = userAgent
+            }
+        }
+        lastStreamOrigin = webOrigin
+        if (uri.isNotBlank()) {
+            if (webOrigin.isNotBlank()) {
+                streamOrigins[uri] = webOrigin
+            } else {
+                streamOrigins.remove(uri)
+            }
+        }
+    }
+
+    fun registerStreamUserAgent(uri: String, userAgent: String) {
+        registerStreamHeaders(uri, userAgent, "")
     }
 
     fun resolveStreamUserAgent(uri: String?): String {
@@ -50,6 +74,14 @@ class VibyApplication : Application() {
             streamUserAgents[uri]?.let { return it }
         }
         return lastStreamUserAgent
+    }
+
+    fun resolveStreamOrigin(uri: String?): String {
+        if (!uri.isNullOrBlank()) {
+            streamOrigins[uri]?.let { return it }
+            if (streamUserAgents.containsKey(uri)) return ""
+        }
+        return lastStreamOrigin
     }
 
     lateinit var playerController: PlayerController
